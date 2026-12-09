@@ -22,7 +22,8 @@
 - Config: `~/Library/Application Support/ghtray/ghtray-config.json`
 
 ## Key Decisions
-- Single GraphQL query with 4 aliased searches (5 rate limit points)
+- Single GraphQL query with 4 aliased searches, plus 2 more (`assigned`, `assignedMerged`) when `include_assigned_prs` is on
+- Assigned PRs (authored by someone else, e.g. a bot) get **no section of their own** — they are categorized exactly like authored PRs (`categorize_all` dedup order: review request → authored → assigned → reviewed-by-me → merged)
 - `latestReviews` over `reviews` (deduplicated per reviewer)
 - Dedup PRs by node ID across search results
 - `@me` in search queries (no need to pass username)
@@ -67,6 +68,7 @@ target/debug/ghtray            # user runs manually to test
 | `bucket_sort` | HashMap<String,String> | empty (updated_desc) | Per-bucket sort key |
 | `bucket_hidden_statuses` | HashMap<String,HashSet<String>> | empty (show all) | Per-bucket hidden PR statuses ("open"/"draft") — filters tray, badge, and notifications |
 | `max_pr_age_days` | u64 | 0 | Hide PRs older than X days (0 = no limit) |
+| `include_assigned_prs` | bool | true | Track PRs assigned to me (not authored by me) through the same sections as my own PRs |
 | `gh_cli_path` | String | empty | Custom path to gh binary (empty = auto-detect) |
 
 ## Project Structure

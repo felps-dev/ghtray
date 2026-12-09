@@ -60,6 +60,11 @@ pub struct AppConfig {
     /// statuses surface by default).
     #[serde(default)]
     pub bucket_hidden_statuses: HashMap<String, HashSet<String>>,
+    /// Treat PRs assigned to the viewer (authored by someone else, e.g. a
+    /// bot) like the viewer's own: they land in Drafts / Waiting for
+    /// Reviewers / Returned to You / Approved / Recently Merged.
+    #[serde(default = "default_true")]
+    pub include_assigned_prs: bool,
 }
 
 fn default_true() -> bool {
@@ -106,6 +111,7 @@ impl Default for AppConfig {
             sound_buckets: default_notify_buckets(),
             bucket_sort: HashMap::new(),
             bucket_hidden_statuses: HashMap::new(),
+            include_assigned_prs: true,
         }
     }
 }

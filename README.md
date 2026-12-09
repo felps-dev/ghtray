@@ -148,7 +148,8 @@ ghtray/
 ```
 
 **Key design decisions:**
-- Single GraphQL query with 4 aliased searches (only 5 rate limit points)
+- Single GraphQL query with 4 aliased searches (6 when assigned PRs are tracked)
+- PRs assigned to you (e.g. opened by a bot) are tracked through the same sections as your own PRs — toggle in Settings → Polling
 - `latestReviews` for deduplicated per-reviewer state
 - Dedup PRs by node ID across search results
 - `@me` in search queries (no username needed)

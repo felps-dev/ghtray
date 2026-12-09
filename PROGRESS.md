@@ -1,10 +1,18 @@
 # GH Tray — Progress
 
 ## Current Phase
-v0.6.0 — Per-section PR status filter (Open / Draft)
+v0.7.0 — Assigned PRs tracked like your own (released)
 
 ## Next Step
-User tests the status pills in Settings → Sections (e.g. hide Draft in "Needs Your Review": draft with review request should vanish from tray, badge, and notifications; should reappear + notify when marked ready). Then release v0.6.0.
+User tests with real bot-opened PRs (Margot): an assigned PR should move Drafts → Waiting for Reviewers → Returned to You / Approved → Recently Merged and fire the matching notifications. Decide what to do with contributor PR #1 (separate "Assigned to You" section — superseded by this approach).
+
+## v0.7.0 — Assigned PRs follow the authored lifecycle
+Slack request: bots (Margot) open PRs and assign the ticket owner, so those PRs never showed up. Instead of a separate "Assigned to You" section (PR #1), an assigned PR is treated as if the viewer authored it.
+- [x] `include_assigned_prs` config (default true) + toggle in Settings → Polling ("Assigned PRs").
+- [x] Two extra aliased searches, only sent when the setting is on: `assigned` (`is:pr is:open assignee:@me -author:@me`) and `assignedMerged` (same, merged within the merged window). `GqlData.assigned*` are `Option` so the response parses either way.
+- [x] `categorize_all` chains assigned PRs into the authored path (`categorize_authored`) and assigned-merged into Recently Merged. Dedup order: review request → authored → assigned → reviewed-by-me → merged. So existing notifications (Changes Requested / PR Approved / PR Merged), badge and filters apply with no new bucket and no config migration.
+- [x] Toggling the setting triggers a fresh fetch (re-filtering cached data is not enough).
+- [x] Tests: lifecycle routing + dedup precedence, query gating, response without the assigned aliases.
 
 ## v0.6.0 — Per-section PR status filter
 Slack request: a draft PR with a review request lands in "Needs Your Review" — user wants to choose which PR statuses each section displays.

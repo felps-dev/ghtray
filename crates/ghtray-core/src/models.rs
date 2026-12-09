@@ -17,6 +17,12 @@ pub struct GqlData {
     pub reviewed_by_me: SearchResult,
     #[serde(rename = "recentlyMerged")]
     pub recently_merged: SearchResult,
+    /// Open PRs assigned to the viewer but authored by someone else (e.g. a
+    /// bot that opens the PR and assigns the ticket owner). Only queried
+    /// when `AppConfig::include_assigned_prs` is on.
+    pub assigned: Option<SearchResult>,
+    #[serde(rename = "assignedMerged")]
+    pub assigned_merged: Option<SearchResult>,
 }
 
 #[derive(Debug, Deserialize)]

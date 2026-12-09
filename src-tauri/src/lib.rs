@@ -116,6 +116,7 @@ struct SettingsData {
     poll_interval_secs: u64,
     merged_window_days: i64,
     max_pr_age_days: u64,
+    include_assigned_prs: bool,
     notifications_enabled: bool,
     notification_sound: bool,
     notification_sound_path: String,
@@ -217,6 +218,7 @@ fn get_settings(app: AppHandle, state: tauri::State<'_, GhTrayState>) -> Setting
         poll_interval_secs: config.poll_interval_secs,
         merged_window_days: config.merged_window_days,
         max_pr_age_days: config.max_pr_age_days,
+        include_assigned_prs: config.include_assigned_prs,
         notifications_enabled: config.notifications_enabled,
         notification_sound: config.notification_sound,
         notification_sound_path: config.notification_sound_path.clone(),
@@ -282,6 +284,7 @@ struct SaveSettingsPayload {
     poll_interval_secs: u64,
     merged_window_days: i64,
     max_pr_age_days: u64,
+    include_assigned_prs: bool,
     blocked_repos: Vec<String>,
     blocked_orgs: Vec<String>,
     notifications_enabled: bool,
@@ -308,6 +311,8 @@ fn save_settings(
     config.poll_interval_secs = payload.poll_interval_secs.max(30);
     config.merged_window_days = payload.merged_window_days.max(1);
     config.max_pr_age_days = payload.max_pr_age_days;
+    let assigned_toggled = config.include_assigned_prs != payload.include_assigned_prs;
+    config.include_assigned_prs = payload.include_assigned_prs;
     config.blocked_repos = payload.blocked_repos.into_iter().collect();
     config.blocked_orgs = payload.blocked_orgs.into_iter().collect();
     config.notifications_enabled = payload.notifications_enabled;
@@ -353,6 +358,12 @@ fn save_settings(
     *state.prs.lock().unwrap() = filtered.clone();
     update_tray(&app, &filtered, &config);
     drop(config);
+
+    // Assigned PRs come from their own searches, so toggling the setting
+    // needs a fresh fetch rather than a re-filter of what we already have.
+    if assigned_toggled {
+        std::thread::spawn(move || do_fetch(&app));
+    }
 
     Ok(())
 }
@@ -739,6 +750,17 @@ fn demo_prs() -> Vec<CategorizedPr> {
             Some("SUCCESS"),
             72,
         ),
+        // Assigned to the viewer, opened by a bot — tracked like an own PR
+        pr(
+            "d15",
+            612,
+            "Fix flaky invoice export",
+            "acme/backend",
+            "margot-bot",
+            Bucket::Approved,
+            Some("SUCCESS"),
+            6,
+        ),
         // CI Failing (Drafts bucket used as example)
         pr(
             "d12",
@@ -852,7 +874,7 @@ fn do_fetch_live(app: &AppHandle) {
     let viewer_login = app_state.viewer.lock().unwrap().clone().unwrap_or_default();
     let config = app_state.config.lock().unwrap().clone();
 
-    match github::fetch_prs(config.merged_window_days) {
+    match github::fetch_prs(config.merged_window_days, config.include_assigned_prs) {
         Ok(response) => {
             // Clear any previous error
             *app_state.last_error.lock().unwrap() = None;

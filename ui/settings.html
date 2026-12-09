@@ -768,6 +768,16 @@
               <span class="field-hint">days · 0 = no limit</span>
             </div>
           </div>
+          <div class="field">
+            <div class="field-label">Assigned PRs</div>
+            <div class="field-ctl">
+              <label class="toggle">
+                <input type="checkbox" id="include-assigned" />
+                <span class="toggle-box"></span>
+                <span>Track PRs assigned to me like my own</span>
+              </label>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -942,6 +952,7 @@
       document.getElementById('poll-interval').value = data.poll_interval_secs;
       document.getElementById('merged-window').value = data.merged_window_days;
       document.getElementById('max-pr-age').value = data.max_pr_age_days;
+      document.getElementById('include-assigned').checked = data.include_assigned_prs;
       document.getElementById('gh-cli-path').value = data.gh_cli_path;
       document.getElementById('detected-gh-path').textContent = data.detected_gh_path;
       document.getElementById('notifications-enabled').checked = data.notifications_enabled;
@@ -1307,6 +1318,7 @@
             poll_interval_secs: parseInt(document.getElementById('poll-interval').value) || 120,
             merged_window_days: parseInt(document.getElementById('merged-window').value) || 7,
             max_pr_age_days: parseInt(document.getElementById('max-pr-age').value) || 0,
+            include_assigned_prs: document.getElementById('include-assigned').checked,
             blocked_repos: blocked,
             blocked_orgs: blockedOrgsList,
             notifications_enabled: document.getElementById('notifications-enabled').checked,

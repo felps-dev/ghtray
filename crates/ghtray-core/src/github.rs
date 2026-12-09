@@ -72,7 +72,7 @@ pub fn auto_detected_gh_path() -> String {
 
 // ── GraphQL query builder ───────────────────────────────────────────────────
 
-fn build_query(merged_since: &str) -> String {
+fn build_query(merged_since: &str, include_assigned: bool) -> String {
     let pr_fields = r#"
         id number title url isDraft createdAt updatedAt
         repository { nameWithOwner }
@@ -87,6 +87,27 @@ fn build_query(merged_since: &str) -> String {
         commits(last: 1) {
           nodes { commit { oid committedDate statusCheckRollup { state } } }
         }"#;
+
+    let merged_fields = r#"
+        id number title url createdAt mergedAt
+        repository { nameWithOwner }
+        author { login }"#;
+
+    let assigned_searches = if include_assigned {
+        format!(
+            r#"
+  assigned: search(query: "is:pr is:open assignee:@me -author:@me", type: ISSUE, first: 50) {{
+    issueCount
+    nodes {{ ... on PullRequest {{ {pr_fields} }} }}
+  }}
+  assignedMerged: search(query: "is:pr is:merged assignee:@me -author:@me merged:>{merged_since}", type: ISSUE, first: 20) {{
+    issueCount
+    nodes {{ ... on PullRequest {{ {merged_fields} }} }}
+  }}"#
+        )
+    } else {
+        String::new()
+    };
 
     format!(
         r#"{{
@@ -104,12 +125,8 @@ fn build_query(merged_since: &str) -> String {
   }}
   recentlyMerged: search(query: "is:pr is:merged author:@me merged:>{merged_since}", type: ISSUE, first: 20) {{
     issueCount
-    nodes {{ ... on PullRequest {{
-      id number title url createdAt mergedAt
-      repository {{ nameWithOwner }}
-      author {{ login }}
-    }} }}
-  }}
+    nodes {{ ... on PullRequest {{ {merged_fields} }} }}
+  }}{assigned_searches}
 }}"#
     )
 }
@@ -182,12 +199,12 @@ pub fn get_viewer_login() -> Result<String> {
     Ok(resp.data.viewer.login)
 }
 
-pub fn fetch_prs(merged_days: i64) -> Result<GqlResponse> {
+pub fn fetch_prs(merged_days: i64, include_assigned: bool) -> Result<GqlResponse> {
     let merged_since = (Utc::now() - Duration::days(merged_days))
         .format("%Y-%m-%d")
         .to_string();
 
-    let query = build_query(&merged_since);
+    let query = build_query(&merged_since, include_assigned);
 
     let output = Command::new(gh_bin())
         .args(["api", "graphql", "-f", &format!("query={query}")])
@@ -304,6 +321,38 @@ fn categorize_reviewed_by_me(pr: &PullRequest, viewer: &str) -> CategorizedPr {
     make_pr(pr, Bucket::WaitingForAuthor)
 }
 
+fn make_merged_pr(pr: &PullRequest) -> CategorizedPr {
+    CategorizedPr {
+        id: pr.id.clone(),
+        number: pr.number,
+        title: pr.title.clone(),
+        url: pr.url.clone(),
+        repo: pr.repository.name_with_owner.clone(),
+        author: pr
+            .author
+            .as_ref()
+            .map(|a| a.login.clone())
+            .unwrap_or_default(),
+        bucket: Bucket::RecentlyMerged,
+        created_at: pr.created_at,
+        updated_at: pr.merged_at, // use merged_at as the "updated" time
+        last_commit_sha: None,
+        last_commit_date: pr.merged_at,
+        ci_status: None,
+        is_draft: false,
+        last_notified_at: None,
+    }
+}
+
+fn search_nodes(result: &Option<SearchResult>) -> &[PullRequest] {
+    result.as_ref().map_or(&[], |r| r.nodes.as_slice())
+}
+
+/// Assign every fetched PR to exactly one bucket. A PR matching several
+/// searches takes the first: review request → authored → assigned →
+/// reviewed-by-me → merged. Assigned PRs are categorized exactly like
+/// authored ones, so they follow the same lifecycle (Drafts → Waiting for
+/// Reviewers → Returned to You / Approved → Recently Merged).
 pub fn categorize_all(data: &GqlData, viewer: &str) -> Vec<CategorizedPr> {
     let mut results = Vec::new();
     let mut seen_ids = HashSet::new();
@@ -314,7 +363,12 @@ pub fn categorize_all(data: &GqlData, viewer: &str) -> Vec<CategorizedPr> {
         }
     }
 
-    for pr in &data.authored.nodes {
+    for pr in data
+        .authored
+        .nodes
+        .iter()
+        .chain(search_nodes(&data.assigned))
+    {
         if seen_ids.insert(pr.id.clone()) {
             results.push(categorize_authored(pr));
         }
@@ -326,28 +380,14 @@ pub fn categorize_all(data: &GqlData, viewer: &str) -> Vec<CategorizedPr> {
         }
     }
 
-    for pr in &data.recently_merged.nodes {
+    for pr in data
+        .recently_merged
+        .nodes
+        .iter()
+        .chain(search_nodes(&data.assigned_merged))
+    {
         if seen_ids.insert(pr.id.clone()) {
-            results.push(CategorizedPr {
-                id: pr.id.clone(),
-                number: pr.number,
-                title: pr.title.clone(),
-                url: pr.url.clone(),
-                repo: pr.repository.name_with_owner.clone(),
-                author: pr
-                    .author
-                    .as_ref()
-                    .map(|a| a.login.clone())
-                    .unwrap_or_default(),
-                bucket: Bucket::RecentlyMerged,
-                created_at: pr.created_at,
-                updated_at: pr.merged_at, // use merged_at as the "updated" time
-                last_commit_sha: None,
-                last_commit_date: pr.merged_at,
-                ci_status: None,
-                is_draft: false,
-                last_notified_at: None,
-            });
+            results.push(make_merged_pr(pr));
         }
     }
 
@@ -800,5 +840,83 @@ mod tests {
         let filtered = filter_prs(prs, &config);
         let ids: Vec<&str> = filtered.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, vec!["b"]);
+    }
+
+    fn raw(id: &str, is_draft: bool, decision: Option<&str>) -> PullRequest {
+        PullRequest {
+            id: id.to_string(),
+            number: 1,
+            title: "test".to_string(),
+            url: String::new(),
+            is_draft: Some(is_draft),
+            created_at: None,
+            updated_at: None,
+            merged_at: None,
+            repository: Repository {
+                name_with_owner: "acme/repo".to_string(),
+            },
+            author: Some(Actor {
+                login: "margot".to_string(),
+            }),
+            review_decision: decision.map(String::from),
+            latest_reviews: None,
+            commits: None,
+        }
+    }
+
+    fn search(nodes: Vec<PullRequest>) -> SearchResult {
+        SearchResult {
+            _issue_count: nodes.len() as u32,
+            nodes,
+        }
+    }
+
+    fn bucket_of(prs: &[CategorizedPr], id: &str) -> Bucket {
+        prs.iter().find(|p| p.id == id).unwrap().bucket
+    }
+
+    #[test]
+    fn assigned_prs_follow_the_authored_lifecycle() {
+        let data = GqlData {
+            needs_review: search(vec![raw("requested", false, None)]),
+            authored: search(vec![]),
+            reviewed_by_me: search(vec![raw("approved", false, Some("APPROVED"))]),
+            recently_merged: search(vec![]),
+            assigned: Some(search(vec![
+                raw("draft", true, None),
+                raw("waiting", false, None),
+                raw("returned", false, Some("CHANGES_REQUESTED")),
+                raw("approved", false, Some("APPROVED")),
+                raw("requested", false, None),
+            ])),
+            assigned_merged: Some(search(vec![raw("merged", false, None)])),
+        };
+        let prs = categorize_all(&data, "me");
+
+        assert_eq!(prs.len(), 6);
+        assert_eq!(bucket_of(&prs, "draft"), Bucket::Drafts);
+        assert_eq!(bucket_of(&prs, "waiting"), Bucket::WaitingForReviewers);
+        assert_eq!(bucket_of(&prs, "returned"), Bucket::ReturnedToYou);
+        // Assigned wins over reviewed-by-me: it is tracked as the viewer's own PR.
+        assert_eq!(bucket_of(&prs, "approved"), Bucket::Approved);
+        // A pending review request still wins over the assignment.
+        assert_eq!(bucket_of(&prs, "requested"), Bucket::NeedsYourReview);
+        assert_eq!(bucket_of(&prs, "merged"), Bucket::RecentlyMerged);
+    }
+
+    #[test]
+    fn assigned_searches_are_only_queried_when_enabled() {
+        assert!(build_query("2026-01-01", true).contains("assignee:@me"));
+        assert!(!build_query("2026-01-01", false).contains("assignee:@me"));
+    }
+
+    #[test]
+    fn response_without_assigned_searches_parses() {
+        let empty = r#"{"issueCount":0,"nodes":[]}"#;
+        let json = format!(
+            r#"{{"data":{{"needsReview":{empty},"authored":{empty},"reviewedByMe":{empty},"recentlyMerged":{empty}}}}}"#
+        );
+        let resp: GqlResponse = serde_json::from_str(&json).unwrap();
+        assert!(categorize_all(&resp.data, "me").is_empty());
     }
 }
